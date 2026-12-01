@@ -4,6 +4,8 @@ import { eventSource, saveSettingsDebounced } from '../../../../script.js'; // F
 // Import button logic from separate modules
 import { simpleSend } from './scripts/simpleSend.js';
 import { recoverInput } from './scripts/inputRecovery.js';
+import { initChatDraftSync } from './scripts/chatDraftSync.js';
+import { getStringHash } from '../../../../scripts/utils.js';
 import { guidedResponse } from './scripts/guidedResponse.js';
 import { guidedSwipe } from './scripts/guidedSwipe.js';
 import { guidedContinue, undoLastGuidedAddition, revertToOriginalGuidedContinue, initGuidedContinueListeners } from './scripts/guidedContinue.js'; // Added initGuidedContinueListeners, undoLastGuidedAddition, revertToOriginalGuidedContinue
@@ -190,6 +192,7 @@ export const defaultSettings = {
     showGuidedSwipe: true, // Default on for Guided Swipe
     showSimpleSendButton: false, // Individual tool button toggles
     showRecoverInputButton: false,
+    syncChatDrafts: false,
     showEditIntrosButton: false,
     showCorrectionsButton: false,
     showSeparatedThinkingButton: false,
@@ -639,6 +642,8 @@ const handleSettingsChangeDelegated = async (event) => {
 };
 
 // Separate handler function for clarity
+let updateChatDraftSyncSetting;
+
 function handleSettingChange(event) {
     const target = event.target;
     const settingName = target.name;
@@ -696,6 +701,7 @@ function handleSettingChange(event) {
 
     if (extension_settings[extensionName]) {
         extension_settings[extensionName][settingName] = settingValue;
+        if (settingName === 'syncChatDrafts') updateChatDraftSyncSetting?.();
         if (target.tagName === 'TEXTAREA' && PROMPT_SETTING_KEYS.includes(settingName)) {
             // Editing the prompt means the user wants to use their edited
             // internal value instead of prompts.json — uncheck "Use prompts.json".
@@ -1625,6 +1631,11 @@ $(document).ready(async function () {
     clearDebugMessages();
 
     setup(); // Initial setup of settings, UI elements etc.
+    updateChatDraftSyncSetting = initChatDraftSync({
+        getContext,
+        getStringHash,
+        isEnabled: () => extension_settings[extensionName]?.syncChatDrafts === true,
+    });
 
     // Delayed initial counter update to allow metadata to populate
     setTimeout(() => {
