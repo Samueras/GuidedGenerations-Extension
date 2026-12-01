@@ -1,5 +1,3 @@
-const SAVE_DELAY_MS = 500;
-
 function getChatScope({ getCurrentChatId, groupId, characters, characterId }) {
     const chatId = getCurrentChatId();
     if (chatId == null || chatId === '') return null;
@@ -25,7 +23,6 @@ export function initChatDraftSync({ getContext, getStringHash, isEnabled }) {
     let enabled = false;
     let activeDraft = null;
     let neutralText = '';
-    let applyingDraft = false;
     let warned = false;
 
     const getTextarea = () => document.getElementById('send_textarea');
@@ -38,18 +35,11 @@ export function initChatDraftSync({ getContext, getStringHash, isEnabled }) {
 
     function showText(textarea, text) {
         if (textarea.value === text) return;
-        applyingDraft = true;
-        try {
-            textarea.value = text;
-            textarea.dispatchEvent(new Event('input', { bubbles: true }));
-        } finally {
-            applyingDraft = false;
-        }
+        textarea.value = text;
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
     }
 
     async function save(draft) {
-        clearTimeout(draft.timer);
-        draft.timer = null;
         if (!enabled || draft.saving || draft.version === draft.savedVersion) return;
 
         draft.saving = true;
@@ -70,12 +60,12 @@ export function initChatDraftSync({ getContext, getStringHash, isEnabled }) {
             reportFailure();
         } finally {
             draft.saving = false;
-            if (draft.version !== version && !draft.timer) void save(draft);
+            if (draft.version !== version) void save(draft);
         }
     }
 
     async function restore(draft, textarea) {
-        if (draft.saving || draft.version !== draft.savedVersion) return;
+        if (draft.saving || draft.version !== draft.savedVersion || textarea.value !== draft.text) return;
         const version = draft.version;
         const displayedText = textarea.value;
         const request = ++draft.readRequest;
@@ -95,6 +85,7 @@ export function initChatDraftSync({ getContext, getStringHash, isEnabled }) {
                 getChatScope(getContext()) !== draft.scope) return;
 
             if (response.status !== 404) draft.initialText = '';
+            draft.localText = undefined;
             draft.text = text;
             showText(textarea, text);
             warned = false;
@@ -114,8 +105,12 @@ export function initChatDraftSync({ getContext, getStringHash, isEnabled }) {
             return;
         }
 
-        if (activeDraft) void save(activeDraft);
-        else neutralText = textarea.value;
+        if (activeDraft) {
+            activeDraft.localText = textarea.value === activeDraft.text ? undefined : textarea.value;
+            void save(activeDraft);
+        } else {
+            neutralText = textarea.value;
+        }
 
         activeDraft = null;
         if (!scope) {
@@ -136,7 +131,7 @@ export function initChatDraftSync({ getContext, getStringHash, isEnabled }) {
             });
         }
         activeDraft = drafts.get(scope);
-        showText(textarea, activeDraft.text);
+        showText(textarea, activeDraft.localText ?? activeDraft.text);
         void restore(activeDraft, textarea);
     }
 
@@ -146,7 +141,6 @@ export function initChatDraftSync({ getContext, getStringHash, isEnabled }) {
         if (enabled) {
             switchChat(true);
         } else {
-            for (const draft of drafts.values()) clearTimeout(draft.timer);
             drafts.clear();
             activeDraft = null;
         }
@@ -157,17 +151,18 @@ export function initChatDraftSync({ getContext, getStringHash, isEnabled }) {
         for (const draft of drafts.values()) void save(draft);
     }
 
-    document.addEventListener('input', event => {
+    function saveCurrentDraft() {
         const draft = activeDraft;
-        if (!enabled || applyingDraft || !draft || event.target !== getTextarea()) return;
-        if (getChatScope(getContext()) !== draft.scope || draft.text === event.target.value) return;
+        if (!enabled || !draft || getChatScope(getContext()) !== draft.scope) return;
+        const text = getTextarea()?.value;
+        if (!text?.trim()) return;
 
         draft.initialText = '';
-        draft.text = event.target.value;
+        draft.localText = undefined;
+        draft.text = text;
         draft.version++;
-        clearTimeout(draft.timer);
-        draft.timer = setTimeout(() => void save(draft), SAVE_DELAY_MS);
-    });
+        void save(draft);
+    }
 
     const { eventSource, eventTypes } = getContext();
     eventSource.on(eventTypes.APP_READY, () => {
@@ -182,5 +177,5 @@ export function initChatDraftSync({ getContext, getStringHash, isEnabled }) {
         if (!document.hidden && activeDraft) switchChat();
     });
 
-    return updateSetting;
+    return { updateSetting, saveCurrentDraft };
 }
