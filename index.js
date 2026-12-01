@@ -4,6 +4,8 @@ import { eventSource, saveSettingsDebounced } from '../../../../script.js'; // F
 // Import button logic from separate modules
 import { simpleSend } from './scripts/simpleSend.js';
 import { recoverInput } from './scripts/inputRecovery.js';
+import { initChatDraftSync } from './scripts/chatDraftSync.js';
+import { getStringHash } from '../../../../scripts/utils.js';
 import { guidedResponse } from './scripts/guidedResponse.js';
 import { guidedSwipe } from './scripts/guidedSwipe.js';
 import { guidedContinue, undoLastGuidedAddition, revertToOriginalGuidedContinue, initGuidedContinueListeners } from './scripts/guidedContinue.js'; // Added initGuidedContinueListeners, undoLastGuidedAddition, revertToOriginalGuidedContinue
@@ -190,6 +192,7 @@ export const defaultSettings = {
     showGuidedSwipe: true, // Default on for Guided Swipe
     showSimpleSendButton: false, // Individual tool button toggles
     showRecoverInputButton: false,
+    syncChatDrafts: false,
     showEditIntrosButton: false,
     showCorrectionsButton: false,
     showSeparatedThinkingButton: false,
@@ -638,6 +641,8 @@ const handleSettingsChangeDelegated = async (event) => {
     }
 };
 
+let chatDraftSync;
+
 // Separate handler function for clarity
 function handleSettingChange(event) {
     const target = event.target;
@@ -696,6 +701,7 @@ function handleSettingChange(event) {
 
     if (extension_settings[extensionName]) {
         extension_settings[extensionName][settingName] = settingValue;
+        if (settingName === 'syncChatDrafts') chatDraftSync?.updateSetting();
         if (target.tagName === 'TEXTAREA' && PROMPT_SETTING_KEYS.includes(settingName)) {
             // Editing the prompt means the user wants to use their edited
             // internal value instead of prompts.json — uncheck "Use prompts.json".
@@ -1287,6 +1293,13 @@ function updateExtensionButtons() {
         
         return button;
     };
+
+    const createGuidedActionButton = (id, title, iconClass, actionFunc) => {
+        return createActionButton(id, title, iconClass, event => {
+            chatDraftSync?.saveCurrentDraft();
+            actionFunc(event);
+        });
+    };
     
     // Create an array to store all buttons that will go in the regular buttons container
     // We'll add the buttons in the desired order and then add them to the container
@@ -1386,35 +1399,35 @@ function updateExtensionButtons() {
     
     // Add impersonate buttons
     if (settings.showImpersonate1stPerson) {
-        const btn1 = createActionButton('gg_impersonate_button', 'Guided Impersonate (1st Person)', 'fa-solid fa-user', guidedImpersonate);
+        const btn1 = createGuidedActionButton('gg_impersonate_button', 'Guided Impersonate (1st Person)', 'fa-solid fa-user', guidedImpersonate);
         regularButtons.push(btn1);
     }
     
     if (settings.showImpersonate2ndPerson) {
-        const btn2 = createActionButton('gg_impersonate_button_2nd', 'Guided Impersonate (2nd Person)', 'fa-solid fa-user-group', guidedImpersonate2nd);
+        const btn2 = createGuidedActionButton('gg_impersonate_button_2nd', 'Guided Impersonate (2nd Person)', 'fa-solid fa-user-group', guidedImpersonate2nd);
         regularButtons.push(btn2);
     }
     
     if (settings.showImpersonate3rdPerson) {
-        const btn3 = createActionButton('gg_impersonate_button_3rd', 'Guided Impersonate (3rd Person)', 'fa-solid fa-users', guidedImpersonate3rd);
+        const btn3 = createGuidedActionButton('gg_impersonate_button_3rd', 'Guided Impersonate (3rd Person)', 'fa-solid fa-users', guidedImpersonate3rd);
         regularButtons.push(btn3);
     }
 
     // Add Guided Swipe Button
     if (settings.showGuidedSwipe) {
-        const guidedSwipeButton = createActionButton('gg_swipe_button', 'Guided Swipe', 'fa-solid fa-forward', guidedSwipe);
+        const guidedSwipeButton = createGuidedActionButton('gg_swipe_button', 'Guided Swipe', 'fa-solid fa-forward', guidedSwipe);
         regularButtons.push(guidedSwipeButton);
     }
 
     // Add Guided Response Button
     if (settings.showGuidedResponse) {
-        const guidedResponseButton = createActionButton('gg_response_button', 'Guided Response', 'fa-solid fa-dog', guidedResponse);
+        const guidedResponseButton = createGuidedActionButton('gg_response_button', 'Guided Response', 'fa-solid fa-dog', guidedResponse);
         regularButtons.push(guidedResponseButton);
     }
 
     // Add Guided Continue Button
     if (settings.showGuidedContinue) {
-        const guidedContinueButton = createActionButton('gg_continue_button', 'Guided Continue', 'fa-solid fa-arrow-right', guidedContinue);
+        const guidedContinueButton = createGuidedActionButton('gg_continue_button', 'Guided Continue', 'fa-solid fa-arrow-right', guidedContinue);
         regularButtons.push(guidedContinueButton);
     }
     
@@ -1625,6 +1638,11 @@ $(document).ready(async function () {
     clearDebugMessages();
 
     setup(); // Initial setup of settings, UI elements etc.
+    chatDraftSync = initChatDraftSync({
+        getContext,
+        getStringHash,
+        isEnabled: () => extension_settings[extensionName]?.syncChatDrafts === true,
+    });
 
     // Delayed initial counter update to allow metadata to populate
     setTimeout(() => {
